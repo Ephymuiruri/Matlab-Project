@@ -17,7 +17,7 @@ bg = [0.06 0.06 0.09];
 
 %% Window and 3D axes
 fig = figure('Name','Beating Heart and Circulation','NumberTitle','off','Color',bg, ...
-    'Position',[80 80 1100 650],'KeyPressFcn',@onKey);
+    'Position',[80 80 1100 650],'WindowKeyPressFcn',@onKey);
 ax = axes('Parent',fig,'Position',[0.02 0.17 0.64 0.80],'Color',bg);
 hold(ax,'on');
 axis(ax,[-3.2 3.2 -1.6 1.6 -2.6 2.0]);
@@ -26,7 +26,7 @@ axis(ax,'vis3d');
 axis(ax,'off');
 
 %% Scene
-H = makeHeart(ax);        % heart -> ventricle -> valve hierarchy
+H = build_heart(ax);        % heart -> ventricle -> valve hierarchy
 V = makeVessel(ax);       % vessel loop and path
 
 % Blood cells: small spheres whose vertices are moved by OUR translation matrices
@@ -93,14 +93,10 @@ while ishghandle(fig)
     tt = tSince*k;
     pulse = exp(-((tt-0.20)/0.06)^2) + 0.5*exp(-((tt-0.40)/0.08)^2);   % "lub-dub"
 
-    % Hierarchy: set the matrix of each level (children follow their parent)
-    sc = 1 + 0.12*pulse;
-    set(H.heart,'Matrix', mat_translate(0,0,H.zc)*mat_scale(sc)*mat_translate(0,0,-H.zc));
-    q  = 1 - 0.05*pulse;
-    set(H.ventricle,'Matrix', mat_translate(0,0,H.zc)*mat_scale(q,q,1+0.04*pulse)*mat_translate(0,0,-H.zc));
-    hp  = H.hinge;                                 % rotation about a pivot, not the origin
-    ang = 1.3*min(1,pulse);
-    set(H.valve,'Matrix', mat_translate(hp(1),hp(2),hp(3))*mat_rotx(ang)*mat_translate(-hp(1),-hp(2),-hp(3)));
+    % Let heart_update handle tilt, twist, squeeze, valve motion, and xray
+    ttA = tt + 0.10*k;   % atria lead the ventricles by ~0.1 s
+    pa = exp(-((ttA-0.20)/0.06)^2) + 0.5*exp(-((ttA-0.40)/0.08)^2);
+    heart_update(H, pulse, pa, false);
 
     % Blood: speed follows BPM, with a push at every beat
     s0  = mod(s0 + dt*(bpm/60)*0.25*(0.4 + 1.2*pulse),1);
