@@ -11,6 +11,7 @@ CONTROLS (click the figure background first)
   e = early beat   s = skip next beat
   p = perspective / orthographic      c = change camera position
   l = lungs: see-through / solid / hidden
+  i = show / hide the info overlay   n = next "Did you know?" fact
   g = digestive system: see-through / solid / hidden
   f = blood flow: see-through vessels with blood streaming inside
 
@@ -28,6 +29,8 @@ FILES
   build_digestive.m  loads the digestive system, colours each organ, fits it into the abdomen
   digestive_update.m peristalsis: a slow wave runs down the stomach and intestines
   digestive.stl  digestive system mesh (reduced to 24,000 faces)
+  build_background.m   backdrop, live body counters, colour key and fact card
+  background_update.m  counts beats and breaths, rotates the facts
 
 MODELS (credit)
   skeleton.stl   Male Human Skeleton - ZBrush - Anatomy Study, Ruslan Gadzhiev (CC BY)

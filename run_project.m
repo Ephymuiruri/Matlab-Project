@@ -7,7 +7,7 @@ function run_project()
 % Controls: 1-4 heart-rate presets, z zoom, b skeleton display, l lungs display,
 %           g digestive system display,
 %           v see-through heart (cut-away), f blood flow view, e/s beat timing,
-%           p projection, c camera, and the BPM slider.
+%           p projection, c camera, i info overlay, n next fact, and the BPM slider.
 
 close all;
 earlyFlag = false;
@@ -48,6 +48,13 @@ heart_update(H,0,0,false,heartMatrix);
 L = build_lungs(ax,S,heartCenter);
 lungs_update(L,0);
 D = build_digestive(ax,S,heartCenter);
+% Themed backdrop with live counters, colour key and facts.  It goes to the back
+% so the 3-D scene draws over it, and the 3-D axes becomes see-through.
+B = build_background(fig,D.palette);
+uistack(B.ax,'bottom');
+set(ax,'Color','none');
+set(fig,'CurrentAxes',ax);
+infoOn = true;
 
 % Blood cells use the same parent transform as the heart and vessel tree.
 [cellX,cellY,cellZ] = sphere(4);
@@ -81,10 +88,10 @@ light('Parent',ax,'Position',[-4 -1 1],'Style','infinite','Color',[0.72 0.80 0.9
 light('Parent',ax,'Position',[2 4 3],'Style','infinite','Color',[0.84 0.90 1.0]);
 lighting(ax,'gouraud');
 setDragMode(false);
-flowNote = uicontrol(fig,'Style','text','Units','normalized','Position',[0.02 0.925 0.64 0.035], ...
-    'BackgroundColor',bg,'ForegroundColor',[0.95 0.80 0.80],'FontSize',10,'Visible','off', ...
-    'String',['BLOOD FLOW:  bright red = oxygen-rich,  dark purple = oxygen-poor.  ' ...
-    'Arteries surge out of the heart on every beat; veins drain steadily back.']);
+flowNote = text(B.ax,0.47,0.555,{'BLOOD FLOW', ...
+    'bright red = oxygen-rich', 'dark purple = oxygen-poor', ...
+    'Arteries surge out of the heart on', 'every beat; veins drain steadily back.'}, ...
+    'Color',[0.95 0.80 0.80],'FontSize',9.5,'VerticalAlignment','top','Visible','off');
 
 N = 300;
 ecgBuf = zeros(1,N);
@@ -111,23 +118,22 @@ strokeVolume = 70;
 
 sld = uicontrol(fig,'Style','slider','Min',40,'Max',180,'Value',65, ...
     'Units','normalized','Position',[0.08 0.055 0.52 0.04]);
-lbl = uicontrol(fig,'Style','text','Units','normalized','Position',[0.08 0.10 0.52 0.04], ...
-    'BackgroundColor',bg,'ForegroundColor',[0.92 0.94 0.96],'FontSize',12, ...
-    'String','Heart rate: 65 bpm');
+lbl = text(B.ax,0.34,0.12,'Heart rate: 65 bpm','HorizontalAlignment','center', ...
+    'Color',[0.92 0.94 0.96],'FontSize',12);
 keyPanel = uipanel(fig,'Title','CONTROLS','FontSize',10,'FontWeight','bold', ...
     'Units','normalized','Position',[0.69 0.02 0.29 0.36], ...
     'BackgroundColor',[0.10 0.12 0.15],'ForegroundColor',[0.70 0.88 0.82]);
 uicontrol(keyPanel,'Style','text','Units','normalized','Position',[0.06 0.04 0.90 0.88], ...
     'BackgroundColor',[0.10 0.12 0.15],'ForegroundColor',[0.82 0.86 0.87], ...
     'HorizontalAlignment','left','FontSize',9, ...
-    'String',sprintf(['1   Resting (65 BPM)\n2   Normal (75 BPM)\n' ...
-    '3   Brisk / Exercise (125 BPM)\n4   Peak / Sprint (165 BPM)\n' ...
+    'String',sprintf(['1-4   Rest / normal / brisk / sprint\n' ...
     'z   Full skeleton / heart close-up\nb   Bone alpha: 0.45 / 0.15 / 0.95 / 0\n' ...
     'l   Lungs: see-through / solid / hidden\n' ...
     'g   Digestive: see-through / solid / hidden\n' ...
     'v   See-through heart (cut-away)\n' ...
     'f   Blood flow in the vessels\n' ...
     'e / s   Early / skip beat\np / c   Projection / camera\n' ...
+    'i / n   Info overlay / next fact\n' ...
     'Slider   Heart rate\nDrag   Orbit; wheel   Zoom\nm   Toggle pan drag']));
 
 tSince = 0;
@@ -178,7 +184,9 @@ while ishghandle(fig)
     % Breathing speeds up with the heart rate: 12 breaths/min at rest, about 27 at 165 bpm.
     breathRate = min(max(12+0.15*(bpm-65),10),30);
     breathPhase = mod(breathPhase+dt*breathRate/60,1);
-    lungs_update(L,0.5-0.5*cos(2*pi*breathPhase));
+    breathLevel = 0.5-0.5*cos(2*pi*breathPhase);
+    lungs_update(L,breathLevel);
+    B = background_update(B,dt,tSince,pulse,breathPhase,breathLevel,strokeVolume);
     if gutMode < 3
         D = digestive_update(D,dt);
     end
@@ -260,6 +268,11 @@ end
                 else
                     set(D.Patch,'Visible','off');
                 end
+            case 'i'
+                infoOn = ~infoOn;
+                set(B.info,'Visible',matlab.lang.OnOffSwitchState(infoOn));
+            case 'n'
+                B.factT = max(B.factT,B.factPeriod-B.fade);   % fade out now
             case 'v'
                 xray = ~xray;
             case 'f'

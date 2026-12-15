@@ -45,6 +45,7 @@ palette = [0.55 0.20 0.16    % liver: dark red-brown
            0.93 0.62 0.58    % small intestine: light pink
            0.80 0.60 0.38];  % large intestine: tan
 C = palette(organ,:);
+D.palette = palette;                % the background's colour key uses these
 
 %% ---- fit it into the abdomen ----
 % Liver dome to rectum is about 20% of body height in an adult.  The model is a
