@@ -1,105 +1,113 @@
-function heart_update(H, p, pa, xray)
-% HEART_UPDATE  Apply the current beat state to the heart (graphics only).
+function heart_update(H, p, pa, xray, bodyMatrix)
+% HEART_UPDATE  Animate the STL heart and its circulation inside the skeleton.
 %
-%   heart_update(H, p)             p  = ventricular activation: 0 at rest, about 1 at peak systole
-%   heart_update(H, p, pa)         pa = atrial activation, which peaks about 0.1 s before the
-%                                  ventricle (omit it and the atria follow p)
-%   heart_update(H, p, pa, xray)   xray = true makes the muscle see-through
-%
-%   H comes from build_heart.  This function holds no state and runs no simulation: it only
-%   changes the shape and the hgtransform matrices, so it is safe to call every frame.
-%   A smooth rise and fall of p and pa (a raised cosine) looks better than a sine of the BPM.
-%
-%   What moves (guide 2.5):
-%     ventricle   a displacement of the rest shape, weighted to ZERO at the base so the roots
-%                 of the great vessels never move:  it squeezes toward its long axis
-%                 (H.squeeze), shortens so the apex rises toward the base (H.shorten) and
-%                 wrings, the apex twisting against the base (H.twistDeg).  The coronary
-%                 arteries are recomputed from the moving surface, so they stay on it.
-%     atria       squeeze about their own centre, driven by the earlier pulse pa
-%     aorta       the root (a matrix) and the aorta and pulmonary trunk (vertex update) swell
-%     valve       the three leaflets each swing about their own hinge on the valve rim
-%   The tilt (H.tilt) is a constant matrix; it is set here so H.tiltDeg can be changed live.
-%   Each matrix has the form  T(pivot) * (scale or rotation) * T(-pivot).
-% Author(s): Misati
+%   p  is ventricular/QRS activation; pa is the earlier atrial/P-wave activation.
+%   The upper STL vertices (Z > H.upperThreshold) contract on the P wave. The lower
+%   vertices contract and twist progressively toward the apex during the QRS.
 
 if nargin < 3 || isempty(pa),   pa   = p;     end
 if nargin < 4 || isempty(xray), xray = false; end
+if nargin < 5 || isempty(bodyMatrix), bodyMatrix = eye(4); end
+p  = min(max(p,0),1.2);
+pa = min(max(pa,0),1.2);
 
-p  = min(max(p, 0), 1.2);          % overlapping beats can add up to a little over 1
-pa = min(max(pa,0), 1.2);
-c  = H.c;   ca = H.atriaC;   pb = H.pb;
-
-% Level 1: the whole assembly (H.contract is 0 by default, so the vessel anchors stay still).
-set(H.heart,'Matrix', ...
-    mat_translate(c(1),c(2),c(3)) * mat_scale(1 - H.contract*p) * mat_translate(-c(1),-c(2),-c(3)));
-
-% Level 2: tilt the ventricles about the middle of their base: apex to the left and forward.
+c = H.c;
+pb = H.pb;
+set(H.heart,'Matrix',bodyMatrix * ...
+    mat_translate(c(1),c(2),c(3)) * mat_scale(1-H.contract*p) * mat_translate(-c(1),-c(2),-c(3)));
 set(H.tilt,'Matrix', ...
-    mat_translate(pb(1),pb(2),pb(3)) * mat_roty(-H.tiltDeg(1)*pi/180) * mat_rotx(-H.tiltDeg(2)*pi/180) ...
-    * mat_translate(-pb(1),-pb(2),-pb(3)));
+    mat_translate(pb(1),pb(2),pb(3)) * mat_roty(-H.tiltDeg(1)*pi/180) ...
+    * mat_rotx(-H.tiltDeg(2)*pi/180) * mat_translate(-pb(1),-pb(2),-pb(3)));
 
-% Ventricle: displace every vertex of the rest shape.  The weights H.wr and H.wt are 0 at the base.
-q   = 1 - H.squeeze*p*H.wr;                        % squeeze toward the long axis (the z axis)
-phi = H.twistDeg*pi/180*p*H.wt;                    % twist angle grows toward the apex
-x1  = H.X0.*q;
-y1  = H.Y0.*q;
-X   = x1.*cos(phi) - y1.*sin(phi);
-Y   = x1.*sin(phi) + y1.*cos(phi);
-Z   = H.zb - (H.zb - H.Z0)*(1 - H.shorten*p);      % shorten: the apex rises, the base stays
-[NX,NY,NZ] = heart_normals(X,Y,Z);
-set(H.sVent,'XData',X,'YData',Y,'ZData',Z,'VertexNormals',cat(3,NX,NY,NZ));
+vertices = H.V0;
+upperIds = find(H.upperMask);
+lowerIds = find(H.lowerMask);
+upperWeight = (H.V0(upperIds,3)-H.upperThreshold)/(H.zMax-H.upperThreshold);
+lowerWeight = (H.upperThreshold-H.V0(lowerIds,3))/(H.upperThreshold-H.zMin);
+vertices = applyMotionBands(vertices,H.V0,upperIds,upperWeight,H.twistBins,H,pa,true);
+vertices = applyMotionBands(vertices,H.V0,lowerIds,lowerWeight,H.twistBins,H,p,false);
+set(H.sVent,'Vertices',vertices);
 
-% Coronary arteries and vein: sample the moving surface, lift off it by one tube radius.
-smp = @(A,t) A(t.i00).*t.w00 + A(t.i10).*t.w10 + A(t.i01).*t.w01 + A(t.i11).*t.w11;
 for k = 1:numel(H.cor)
-    t  = H.cor{k};
-    s1 = size(t.Ox,2);
-    cx = smp(X,t) + smp(NX,t).*t.r;
-    cy = smp(Y,t) + smp(NY,t).*t.r;
-    cz = smp(Z,t) + smp(NZ,t).*t.r;
-    set(t.h,'XData',repmat(cx,1,s1)+t.Ox,'YData',repmat(cy,1,s1)+t.Oy,'ZData',repmat(cz,1,s1)+t.Oz);
+    t = H.cor{k};
+    points = t.P;
+    upperIds = find(points(:,3) > H.upperThreshold);
+    lowerIds = find(points(:,3) <= H.upperThreshold);
+    upperWeight = (points(upperIds,3)-H.upperThreshold)/(H.zMax-H.upperThreshold);
+    lowerWeight = (H.upperThreshold-points(lowerIds,3))/(H.upperThreshold-H.zMin);
+    points = applyMotionBands(points,t.P,upperIds,upperWeight,H.twistBins,H,pa,true);
+    points = applyMotionBands(points,t.P,lowerIds,lowerWeight,H.twistBins,H,p,false);
+    set(t.h,'XData',points(:,1),'YData',points(:,2),'ZData',points(:,3));
 end
 
-% Level 2: the atria squeeze about their own centre, driven by the earlier pulse pa.
-qa = 1 - H.sqAtria*pa;
-set(H.atria,'Matrix', ...
-    mat_translate(ca(1),ca(2),ca(3)) * mat_scale(qa) * mat_translate(-ca(1),-ca(2),-ca(3)));
-
-% Aorta and pulmonary trunk: the radius swells, less and less along the vessel.
 for k = 1:numel(H.swell)
-    w  = H.swell{k};
-    f  = 1 + H.pulseAmp*w.A*p;
+    w = H.swell{k};
+    f = 1 + H.pulseAmp*w.A*p;
     gx = w.Cx + f.*w.Ox;
     gy = w.Cy + f.*w.Oy;
     gz = w.Cz + f.*w.Oz;
     set(w.h,'XData',gx,'YData',gy,'ZData',gz);
     set(w.cap,'XData',gx(end,1:end-1),'YData',gy(end,1:end-1),'ZData',gz(end,1:end-1));
+    set(w.h,'FaceColor',min(w.Color*(1+0.07*p),1));
 end
 
-% Level 2: the aortic root swells sideways (its axis is x = y = 0, so no pivot is needed).
-set(H.aorta,'Matrix', mat_scale(1 + H.pulseAmp*p, 1 + H.pulseAmp*p, 1));
+if isfield(H,'systemicPulse')
+    for k = 1:numel(H.systemicPulse)
+        w = H.systemicPulse{k};
+        f = 1+min(max(w.A*p,0),0.04);
+        gx = w.Cx+f.*w.Ox;
+        gy = w.Cy+f.*w.Oy;
+        gz = w.Cz+f.*w.Oz;
+        set(w.h,'XData',gx,'YData',gy,'ZData',gz, ...
+            'FaceColor',min(w.Color*(1+0.08*p),1));
+    end
+end
 
-% Level 3: each valve leaflet swings about its own hinge on the rim (a point, not the origin).
-% smoothstep eases the opening: slow start, fast middle, slow finish.  Rotz(az) * Rotx * Rotz(-az)
-% is a rotation about the hinge line, which is turned by az around the valve axis.
-s     = min(p,1);
-theta = H.thetaMax * s*s*(3 - 2*s);
+set(H.aorta,'Matrix',mat_scale(1+H.pulseAmp*p,1+H.pulseAmp*p,1));
+s = min(p,1);
+theta = H.thetaMax*s*s*(3-2*s);
 for k = 1:3
-    h  = H.hingeK(k,:);
+    h = H.hingeK(k,:);
     az = H.az(k);
     set(H.valve(k),'Matrix', ...
         mat_translate(h(1),h(2),h(3)) * mat_rotz(az) * mat_rotx(theta) * mat_rotz(-az) ...
         * mat_translate(-h(1),-h(2),-h(3)));
 end
 
-% See-through toggle: only touch the surfaces when the state actually changes.
 if xray
-    aTarget = H.xrayAlpha;
+    alpha = H.xrayAlpha;
 else
-    aTarget = 1;
+    alpha = 1;
 end
-if get(H.sVent,'FaceAlpha') ~= aTarget
-    set([H.sVent; H.sAtria(:)],'FaceAlpha',aTarget);
+if get(H.sVent,'FaceAlpha') ~= alpha
+    set(H.sVent,'FaceAlpha',alpha);
+end
+end
+
+function vertices = applyMotionBands(vertices,V0,ids,weights,nBins,H,activation,isUpper)
+if isempty(ids)
+    return
+end
+weights = min(max(weights,0),1);
+bins = min(nBins,max(1,ceil(weights*nBins)));
+for b = 1:nBins
+    points = ids(bins == b);
+    if isempty(points)
+        continue
+    end
+    w = mean(weights(bins == b));
+    if isUpper
+        q = 1-H.sqAtria*activation*w;
+        zScale = 1;
+        phi = 0;
+    else
+        q = 1-H.squeeze*activation*w;
+        zScale = 1-H.shorten*activation*w;
+        phi = H.twistDeg*pi/180*activation*w;
+    end
+    M = mat_translate(0,0,H.upperPivot(3)) * mat_rotz(phi) * mat_scale(q,q,zScale) ...
+        * mat_translate(0,0,-H.upperPivot(3));
+    [x,y,z] = applyMatrix(M,V0(points,1),V0(points,2),V0(points,3));
+    vertices(points,:) = [x(:),y(:),z(:)];
 end
 end
