@@ -7,7 +7,8 @@ function run_project()
 % Controls: 1-4 heart-rate presets, z zoom, b skeleton display, l lungs display,
 %           g digestive system display,
 %           v see-through heart (cut-away), f blood flow view, e/s beat timing,
-%           p projection, c camera, i info overlay, n next fact, and the BPM slider.
+%           p projection, c next camera view (6), o slow orbit, i info overlay,
+%           n next fact, and the BPM slider.
 
 close all;
 earlyFlag = false;
@@ -22,8 +23,13 @@ lungMode = 1;
 gutMode = 1;
 breathPhase = 0;
 panMode = false;
-zoomTarget = 0;
-zoomAmount = 0;
+zoomedIn = false;
+autoOrbit = false;
+orbitSpeed = 12;          % degrees per second for the o turntable
+camMoveTime = 0.8;        % seconds for a smooth move between views
+camBlend = 1;             % 0..1 progress of the current move (1 = still)
+camFrom = [];
+camGoal = [];
 bpmPresets = [65 75 125 165];
 bg = [0.16 0.17 0.19];
 heartCenter = [0.05 -0.035 0.76];
@@ -78,11 +84,18 @@ for routeIdx = 1:numel(V.routes)
 end
 F = buildBloodFlow(V,H);
 
+% Camera presets. z is up and the body faces -y. The views come from different
+% sides and heights so the ribs, lungs and heart are seen to sit at different depths.
 camTarget = [0 0 0];
-cams(1).pos = [0.8 -8.2 0.65]; cams(1).tgt = camTarget; cams(1).va = 31;
-cams(2).pos = [-1.6 -8.0 0.75]; cams(2).tgt = camTarget; cams(2).va = 33;
+cams(1).pos = [0.8 -8.2 0.65];   cams(1).tgt = camTarget;   cams(1).va = 31;   % front
+cams(2).pos = [-1.6 -8.0 0.75];  cams(2).tgt = camTarget;   cams(2).va = 33;   % front, slightly left
+cams(3).pos = [-5.6 -5.8 2.4];   cams(3).tgt = [0 0 0.15];  cams(3).va = 32;   % three-quarter
+cams(4).pos = [-8.2 -0.4 0.7];   cams(4).tgt = camTarget;   cams(4).va = 31;   % side (left)
+cams(5).pos = [1.6 -5.2 5.6];    cams(5).tgt = [0 0 0.45];  cams(5).va = 30;   % high angle on the chest
+cams(6).pos = heartCenter+[-1.05 -1.15 0.6]; cams(6).tgt = heartCenter; cams(6).va = 22;   % heart close-up, oblique
+closeCam.pos = heartCenter+[0.35 -1.35 0.12]; closeCam.tgt = heartCenter; closeCam.va = 18;   % z close-up
 camproj(ax,'perspective');
-applyCam(1);
+applyCam(cams(1));
 light('Parent',ax,'Position',[0 -2 6],'Style','infinite','Color',[1.0 0.94 0.82]);
 light('Parent',ax,'Position',[-4 -1 1],'Style','infinite','Color',[0.72 0.80 0.92]);
 light('Parent',ax,'Position',[2 4 3],'Style','infinite','Color',[0.84 0.90 1.0]);
@@ -132,7 +145,7 @@ uicontrol(keyPanel,'Style','text','Units','normalized','Position',[0.06 0.04 0.9
     'g   Digestive: see-through / solid / hidden\n' ...
     'v   See-through heart (cut-away)\n' ...
     'f   Blood flow in the vessels\n' ...
-    'e / s   Early / skip beat\np / c   Projection / camera\n' ...
+    'e / s   Early / skip beat\np / c / o   Projection / camera / orbit\n' ...
     'i / n   Info overlay / next fact\n' ...
     'Slider   Heart rate\nDrag   Orbit; wheel   Zoom\nm   Toggle pan drag']));
 
@@ -143,19 +156,15 @@ while ishghandle(fig)
     dt = min(toc(clk),0.1);
     clk = tic;
     bpm = get(sld,'Value');
-    previousZoom = zoomAmount;
-    zoomAmount = zoomAmount+(zoomTarget-zoomAmount)*(1-exp(-dt/0.4));
-    if abs(zoomTarget-zoomAmount) < 1e-3
-        zoomAmount = zoomTarget;
+    % Smooth camera move (c and z): swing around the target, not straight through it.
+    if camBlend < 1
+        camBlend = min(1,camBlend+dt/camMoveTime);
+        blendCam(camFrom,camGoal,camBlend);
+    elseif autoOrbit
+        camorbit(ax,orbitSpeed*dt,0,'data',[0 0 1]);   % turntable around the vertical axis
     end
-    if abs(zoomAmount-previousZoom) > 1e-8
-        closePos = heartCenter+[0.35 -1.35 0.12];
-        camPos = (1-zoomAmount)*cams(camIdx).pos+zoomAmount*closePos;
-        camTgt = (1-zoomAmount)*cams(camIdx).tgt+zoomAmount*heartCenter;
-        camAngle = (1-zoomAmount)*cams(camIdx).va+zoomAmount*18;
-        campos(ax,camPos);
-        camtarget(ax,camTgt);
-        camva(ax,camAngle);
+    if ~isempty(hLight) && isvalid(hLight)
+        camlight(hLight,'headlight');   % the headlight stays on the camera as it moves
     end
 
     interval = 60/bpm;
@@ -244,7 +253,12 @@ end
             case '4'
                 set(sld,'Value',bpmPresets(4));
             case 'z'
-                zoomTarget = 1-zoomTarget;
+                zoomedIn = ~zoomedIn;
+                if zoomedIn
+                    moveCamTo(closeCam);
+                else
+                    moveCamTo(cams(camIdx));
+                end
             case 'b'
                 skeletonMode = mod(skeletonMode,4)+1;
                 applySkeletonMode();
@@ -290,10 +304,11 @@ end
                     camproj(ax,'orthographic');
                 end
             case 'c'
-                camIdx = 3-camIdx;
-                zoomTarget = 0;
-                zoomAmount = 0;
-                applyCam(camIdx);
+                camIdx = mod(camIdx,numel(cams))+1;
+                zoomedIn = false;
+                moveCamTo(cams(camIdx));
+            case 'o'
+                autoOrbit = ~autoOrbit;
             case 'm'
                 panMode = ~panMode;
                 setDragMode(panMode);
@@ -360,14 +375,42 @@ end
         end
     end
 
-    function applyCam(idx)
-        campos(ax,cams(idx).pos);
-        camtarget(ax,cams(idx).tgt);
-        camva(ax,cams(idx).va);
+    function applyCam(cam)
+        campos(ax,cam.pos);
+        camtarget(ax,cam.tgt);
+        camva(ax,cam.va);
+        camup(ax,[0 0 1]);
         if ~isempty(hLight) && isvalid(hLight)
             delete(hLight);
         end
         hLight = camlight(ax,'headlight');
+    end
+
+    function moveCamTo(cam)
+        % Start a smooth move from wherever the camera is now (even after a drag).
+        camFrom.pos = campos(ax);
+        camFrom.tgt = camtarget(ax);
+        camFrom.va = camva(ax);
+        camGoal = cam;
+        camBlend = 0;
+        camup(ax,[0 0 1]);
+    end
+
+    function blendCam(a,b,t)
+        s = t*t*(3-2*t);                          % ease in and out
+        tgt = (1-s)*a.tgt+s*b.tgt;
+        offA = a.pos-a.tgt;
+        offB = b.pos-b.tgt;
+        dist = (1-s)*norm(offA)+s*norm(offB);
+        dir = (1-s)*offA/norm(offA)+s*offB/norm(offB);
+        if norm(dir) < 1e-3                       % views almost opposite: fall back to a straight move
+            pos = (1-s)*a.pos+s*b.pos;
+        else
+            pos = tgt+dist*dir/norm(dir);
+        end
+        campos(ax,pos);
+        camtarget(ax,tgt);
+        camva(ax,(1-s)*a.va+s*b.va);
     end
 end
 
