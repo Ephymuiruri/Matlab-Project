@@ -1,9 +1,10 @@
 function run_project()
 % RUN_PROJECT  Beating heart and circulation inside a standing skeleton.
 %
-% Model: Male Human Skeleton - ZBrush - Anatomy Study by Ruslan Gadzhiev (CC Attribution)
-% Controls: 1-4 heart-rate presets, z zoom, b skeleton display, e/s beat timing,
-%           p projection, c camera, and the BPM slider.
+% Models: Male Human Skeleton - ZBrush - Anatomy Study by Ruslan Gadzhiev (CC Attribution)
+%         Realistic Human Lungs by neshallads, Sketchfab (CC BY 4.0)
+% Controls: 1-4 heart-rate presets, z zoom, b skeleton display, l lungs display,
+%           e/s beat timing, p projection, c camera, and the BPM slider.
 
 close all;
 earlyFlag = false;
@@ -12,6 +13,8 @@ persp = true;
 camIdx = 1;
 hLight = [];
 skeletonMode = 1;
+lungMode = 1;
+breathPhase = 0;
 panMode = false;
 zoomTarget = 0;
 zoomAmount = 0;
@@ -36,6 +39,8 @@ V = makeVessel(H,ax,H.heartScale,heartCenter,S.Vertices);
 H.systemicPulse = V.pulse;
 heartMatrix = heartAssemblyMatrix(H,heartCenter);
 heart_update(H,0,0,false,heartMatrix);
+L = build_lungs(ax,S,heartCenter);
+lungs_update(L,0);
 
 % Blood cells use the same parent transform as the heart and vessel tree.
 [cellX,cellY,cellZ] = sphere(4);
@@ -99,7 +104,7 @@ lbl = uicontrol(fig,'Style','text','Units','normalized','Position',[0.08 0.10 0.
     'BackgroundColor',bg,'ForegroundColor',[0.92 0.94 0.96],'FontSize',12, ...
     'String','Heart rate: 65 bpm');
 keyPanel = uipanel(fig,'Title','CONTROLS','FontSize',10,'FontWeight','bold', ...
-    'Units','normalized','Position',[0.69 0.06 0.29 0.30], ...
+    'Units','normalized','Position',[0.69 0.03 0.29 0.34], ...
     'BackgroundColor',[0.10 0.12 0.15],'ForegroundColor',[0.70 0.88 0.82]);
 uicontrol(keyPanel,'Style','text','Units','normalized','Position',[0.06 0.04 0.90 0.88], ...
     'BackgroundColor',[0.10 0.12 0.15],'ForegroundColor',[0.82 0.86 0.87], ...
@@ -107,6 +112,7 @@ uicontrol(keyPanel,'Style','text','Units','normalized','Position',[0.06 0.04 0.9
     'String',sprintf(['1   Resting (65 BPM)\n2   Normal (75 BPM)\n' ...
     '3   Brisk / Exercise (125 BPM)\n4   Peak / Sprint (165 BPM)\n' ...
     'z   Full skeleton / heart close-up\nb   Bone alpha: 0.45 / 0.15 / 0.95 / 0\n' ...
+    'l   Lungs: see-through / solid / hidden\n' ...
     'e / s   Early / skip beat\np / c   Projection / camera\n' ...
     'Slider   Heart rate\nDrag   Orbit; wheel   Zoom\nm   Toggle pan drag']));
 
@@ -155,6 +161,11 @@ while ishghandle(fig)
     heartMatrix = heartAssemblyMatrix(H,heartCenter);
     heart_update(H,pulse,atrialPulse,false,heartMatrix);
 
+    % Breathing speeds up with the heart rate: 12 breaths/min at rest, about 27 at 165 bpm.
+    breathRate = min(max(12+0.15*(bpm-65),10),30);
+    breathPhase = mod(breathPhase+dt*breathRate/60,1);
+    lungs_update(L,0.5-0.5*cos(2*pi*breathPhase));
+
     for routeIdx = 1:numel(V.routes)
         route = V.routes{routeIdx};
         flowPhase(routeIdx) = mod(flowPhase(routeIdx)+dt*(bpm/60)*0.18*(0.6+pulse),1);
@@ -182,7 +193,7 @@ while ishghandle(fig)
     end
     set(hemoText,'String',sprintf('Phase: %s\nStroke Volume: %d mL\nCardiac Output: %.1f L/min', ...
         phase,strokeVolume,bpm*strokeVolume/1000));
-    set(lbl,'String',sprintf('Heart rate: %d bpm',round(bpm)));
+    set(lbl,'String',sprintf('Heart rate: %d bpm     Breathing: %d /min',round(bpm),round(breathRate)));
     drawnow limitrate;
 end
 
@@ -209,6 +220,17 @@ end
                 else
                     set(S.Patch,'FaceAlpha',0);
                     set(S.Patch,'Visible','off');
+                end
+            case 'l'
+                lungMode = mod(lungMode,3)+1;
+                if lungMode == 1
+                    set(L.Patch,'Visible','on');
+                    set(L.Patch(1:2),'FaceAlpha',L.alpha);
+                    set(L.Patch(3),'FaceAlpha',min(1,L.alpha+0.35));
+                elseif lungMode == 2
+                    set(L.Patch,'Visible','on','FaceAlpha',0.85);
+                else
+                    set(L.Patch,'Visible','off');
                 end
             case 'e'
                 earlyFlag = true;

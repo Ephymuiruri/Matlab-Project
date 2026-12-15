@@ -10,6 +10,7 @@ CONTROLS (click the figure background first)
   Slider / up,down arrows : heart rate (BPM)
   e = early beat   s = skip next beat
   p = perspective / orthographic      c = change camera position
+  l = lungs: see-through / solid / hidden
 
 FILES
   run_project.m  main program and animation loop
@@ -18,3 +19,14 @@ FILES
   mat_translate.m, mat_scale.m, mat_rotx.m, mat_roty.m, mat_rotz.m  our 4x4 matrices
   applyMatrix.m  multiplies surface vertices by a 4x4 matrix
   ecgWave.m      ECG-like waveform
+  build_lungs.m  loads the lungs and airway, fits them into the ribcage
+  lungs_update.m breathing: scales each lung about its top inner corner
+  lung_left.stl, lung_right.stl, lung_airway.stl   lung meshes
+  lung_colors.csv  texture colour of every lung vertex (x,y,z,r,g,b)
+
+MODELS (credit)
+  skeleton.stl   Male Human Skeleton - ZBrush - Anatomy Study, Ruslan Gadzhiev (CC BY)
+  lung_*.stl     "Realistic Human Lungs" by neshallads, Sketchfab (CC BY 4.0)
+                 https://sketchfab.com/3d-models/realistic-human-lungs-ce09f4099a68467880f46e61eb9a3531
+                 Split into left lung, right lung and airway; airway reduced to
+                 10,000 faces; texture colours sampled onto the vertices.
