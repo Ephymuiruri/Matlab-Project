@@ -3,7 +3,9 @@ function run_project()
 %
 % Models: Male Human Skeleton - ZBrush - Anatomy Study by Ruslan Gadzhiev (CC Attribution)
 %         Realistic Human Lungs by neshallads, Sketchfab (CC BY 4.0)
+%         Digestive System (credit: ADD SOURCE AND LICENCE)
 % Controls: 1-4 heart-rate presets, z zoom, b skeleton display, l lungs display,
+%           g digestive system display,
 %           v see-through heart (cut-away), f blood flow view, e/s beat timing,
 %           p projection, c camera, and the BPM slider.
 
@@ -17,6 +19,7 @@ camIdx = 1;
 hLight = [];
 skeletonMode = 1;
 lungMode = 1;
+gutMode = 1;
 breathPhase = 0;
 panMode = false;
 zoomTarget = 0;
@@ -44,6 +47,7 @@ heartMatrix = heartAssemblyMatrix(H,heartCenter);
 heart_update(H,0,0,false,heartMatrix);
 L = build_lungs(ax,S,heartCenter);
 lungs_update(L,0);
+D = build_digestive(ax,S,heartCenter);
 
 % Blood cells use the same parent transform as the heart and vessel tree.
 [cellX,cellY,cellZ] = sphere(4);
@@ -120,6 +124,7 @@ uicontrol(keyPanel,'Style','text','Units','normalized','Position',[0.06 0.04 0.9
     '3   Brisk / Exercise (125 BPM)\n4   Peak / Sprint (165 BPM)\n' ...
     'z   Full skeleton / heart close-up\nb   Bone alpha: 0.45 / 0.15 / 0.95 / 0\n' ...
     'l   Lungs: see-through / solid / hidden\n' ...
+    'g   Digestive: see-through / solid / hidden\n' ...
     'v   See-through heart (cut-away)\n' ...
     'f   Blood flow in the vessels\n' ...
     'e / s   Early / skip beat\np / c   Projection / camera\n' ...
@@ -174,6 +179,9 @@ while ishghandle(fig)
     breathRate = min(max(12+0.15*(bpm-65),10),30);
     breathPhase = mod(breathPhase+dt*breathRate/60,1);
     lungs_update(L,0.5-0.5*cos(2*pi*breathPhase));
+    if gutMode < 3
+        D = digestive_update(D,dt);
+    end
 
     if flowView
         F = updateBloodFlow(F,dt,bpm,pulse);
@@ -242,6 +250,15 @@ end
                     set(L.Patch,'Visible','on','FaceAlpha',0.85);
                 else
                     set(L.Patch,'Visible','off');
+                end
+            case 'g'
+                gutMode = mod(gutMode,3)+1;
+                if gutMode == 1
+                    set(D.Patch,'Visible','on','FaceAlpha',D.alpha);
+                elseif gutMode == 2
+                    set(D.Patch,'Visible','on','FaceAlpha',0.95);
+                else
+                    set(D.Patch,'Visible','off');
                 end
             case 'v'
                 xray = ~xray;
