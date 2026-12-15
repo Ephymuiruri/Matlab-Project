@@ -11,6 +11,7 @@ CONTROLS (click the figure background first)
   e = early beat   s = skip next beat
   p = perspective / orthographic      c = change camera position
   l = lungs: see-through / solid / hidden
+  f = blood flow: see-through vessels with blood streaming inside
 
 FILES
   run_project.m  main program and animation loop

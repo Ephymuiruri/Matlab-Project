@@ -4,12 +4,15 @@ function run_project()
 % Models: Male Human Skeleton - ZBrush - Anatomy Study by Ruslan Gadzhiev (CC Attribution)
 %         Realistic Human Lungs by neshallads, Sketchfab (CC BY 4.0)
 % Controls: 1-4 heart-rate presets, z zoom, b skeleton display, l lungs display,
-%           e/s beat timing, p projection, c camera, and the BPM slider.
+%           v see-through heart (cut-away), f blood flow view, e/s beat timing,
+%           p projection, c camera, and the BPM slider.
 
 close all;
 earlyFlag = false;
 skipFlag = false;
 persp = true;
+xray = false;          % v key: see-through heart shows the valve and root inside
+flowView = false;      % f key: see-through vessels with blood streaming inside
 camIdx = 1;
 hLight = [];
 skeletonMode = 1;
@@ -62,6 +65,7 @@ for routeIdx = 1:numel(V.routes)
     end
     hBlood{routeIdx} = handles;
 end
+F = buildBloodFlow(V,H);
 
 camTarget = [0 0 0];
 cams(1).pos = [0.8 -8.2 0.65]; cams(1).tgt = camTarget; cams(1).va = 31;
@@ -72,8 +76,11 @@ light('Parent',ax,'Position',[0 -2 6],'Style','infinite','Color',[1.0 0.94 0.82]
 light('Parent',ax,'Position',[-4 -1 1],'Style','infinite','Color',[0.72 0.80 0.92]);
 light('Parent',ax,'Position',[2 4 3],'Style','infinite','Color',[0.84 0.90 1.0]);
 lighting(ax,'gouraud');
-rotate3d(fig,'on');
-pan(fig,'off');
+setDragMode(false);
+flowNote = uicontrol(fig,'Style','text','Units','normalized','Position',[0.02 0.925 0.64 0.035], ...
+    'BackgroundColor',bg,'ForegroundColor',[0.95 0.80 0.80],'FontSize',10,'Visible','off', ...
+    'String',['BLOOD FLOW:  bright red = oxygen-rich,  dark purple = oxygen-poor.  ' ...
+    'Arteries surge out of the heart on every beat; veins drain steadily back.']);
 
 N = 300;
 ecgBuf = zeros(1,N);
@@ -104,7 +111,7 @@ lbl = uicontrol(fig,'Style','text','Units','normalized','Position',[0.08 0.10 0.
     'BackgroundColor',bg,'ForegroundColor',[0.92 0.94 0.96],'FontSize',12, ...
     'String','Heart rate: 65 bpm');
 keyPanel = uipanel(fig,'Title','CONTROLS','FontSize',10,'FontWeight','bold', ...
-    'Units','normalized','Position',[0.69 0.03 0.29 0.34], ...
+    'Units','normalized','Position',[0.69 0.02 0.29 0.36], ...
     'BackgroundColor',[0.10 0.12 0.15],'ForegroundColor',[0.70 0.88 0.82]);
 uicontrol(keyPanel,'Style','text','Units','normalized','Position',[0.06 0.04 0.90 0.88], ...
     'BackgroundColor',[0.10 0.12 0.15],'ForegroundColor',[0.82 0.86 0.87], ...
@@ -113,6 +120,8 @@ uicontrol(keyPanel,'Style','text','Units','normalized','Position',[0.06 0.04 0.9
     '3   Brisk / Exercise (125 BPM)\n4   Peak / Sprint (165 BPM)\n' ...
     'z   Full skeleton / heart close-up\nb   Bone alpha: 0.45 / 0.15 / 0.95 / 0\n' ...
     'l   Lungs: see-through / solid / hidden\n' ...
+    'v   See-through heart (cut-away)\n' ...
+    'f   Blood flow in the vessels\n' ...
     'e / s   Early / skip beat\np / c   Projection / camera\n' ...
     'Slider   Heart rate\nDrag   Orbit; wheel   Zoom\nm   Toggle pan drag']));
 
@@ -159,14 +168,17 @@ while ishghandle(fig)
     pulse = exp(-((beatTime-0.19)/0.05)^2);
     atrialPulse = exp(-((beatTime-0.05)/0.04)^2);
     heartMatrix = heartAssemblyMatrix(H,heartCenter);
-    heart_update(H,pulse,atrialPulse,false,heartMatrix);
+    heart_update(H,pulse,atrialPulse,xray,heartMatrix);
 
     % Breathing speeds up with the heart rate: 12 breaths/min at rest, about 27 at 165 bpm.
     breathRate = min(max(12+0.15*(bpm-65),10),30);
     breathPhase = mod(breathPhase+dt*breathRate/60,1);
     lungs_update(L,0.5-0.5*cos(2*pi*breathPhase));
 
-    for routeIdx = 1:numel(V.routes)
+    if flowView
+        F = updateBloodFlow(F,dt,bpm,pulse);
+    end
+    for routeIdx = 1:numel(V.routes)*~flowView   % old one-cell markers only outside flow view
         route = V.routes{routeIdx};
         flowPhase(routeIdx) = mod(flowPhase(routeIdx)+dt*(bpm/60)*0.18*(0.6+pulse),1);
         offsets = (0:route.Count-1)'/route.Count;
@@ -193,7 +205,15 @@ while ishghandle(fig)
     end
     set(hemoText,'String',sprintf('Phase: %s\nStroke Volume: %d mL\nCardiac Output: %.1f L/min', ...
         phase,strokeVolume,bpm*strokeVolume/1000));
-    set(lbl,'String',sprintf('Heart rate: %d bpm     Breathing: %d /min',round(bpm),round(breathRate)));
+    viewTag = '';
+    if xray
+        viewTag = [viewTag '     [SEE-THROUGH HEART]'];
+    end
+    if flowView
+        viewTag = [viewTag '     [BLOOD FLOW]'];
+    end
+    set(lbl,'String',sprintf('Heart rate: %d bpm     Breathing: %d /min%s', ...
+        round(bpm),round(breathRate),viewTag));
     drawnow limitrate;
 end
 
@@ -211,16 +231,7 @@ end
                 zoomTarget = 1-zoomTarget;
             case 'b'
                 skeletonMode = mod(skeletonMode,4)+1;
-                if skeletonMode == 1
-                    set(S.Patch,'Visible','on','FaceAlpha',0.45);
-                elseif skeletonMode == 2
-                    set(S.Patch,'Visible','on','FaceAlpha',0.15);
-                elseif skeletonMode == 3
-                    set(S.Patch,'Visible','on','FaceAlpha',0.95);
-                else
-                    set(S.Patch,'FaceAlpha',0);
-                    set(S.Patch,'Visible','off');
-                end
+                applySkeletonMode();
             case 'l'
                 lungMode = mod(lungMode,3)+1;
                 if lungMode == 1
@@ -232,6 +243,11 @@ end
                 else
                     set(L.Patch,'Visible','off');
                 end
+            case 'v'
+                xray = ~xray;
+            case 'f'
+                flowView = ~flowView;
+                setFlowView(flowView);
             case 'e'
                 earlyFlag = true;
             case 's'
@@ -250,13 +266,56 @@ end
                 applyCam(camIdx);
             case 'm'
                 panMode = ~panMode;
-                if panMode
-                    rotate3d(fig,'off');
-                    pan(fig,'on');
-                else
-                    pan(fig,'off');
-                    rotate3d(fig,'on');
-                end
+                setDragMode(panMode);
+        end
+    end
+
+    function applySkeletonMode()
+        % Flow view hides the bones; the b setting comes back when it is turned off.
+        if flowView
+            set(S.Patch,'Visible','off');
+        elseif skeletonMode == 1
+            set(S.Patch,'Visible','on','FaceAlpha',0.45);
+        elseif skeletonMode == 2
+            set(S.Patch,'Visible','on','FaceAlpha',0.15);
+        elseif skeletonMode == 3
+            set(S.Patch,'Visible','on','FaceAlpha',0.95);
+        else
+            set(S.Patch,'FaceAlpha',0);
+            set(S.Patch,'Visible','off');
+        end
+    end
+
+    function setFlowView(on)
+        % Flow view turns the vessel walls into glass and hides the skeleton so the
+        % blood inside shows.
+        applySkeletonMode();
+        oldCells = vertcat(hBlood{:});
+        if on
+            set(V.tubes,'FaceAlpha',0.18);
+            set(oldCells,'Visible','off');
+            set([F.route.h],'Visible','on');
+            set(flowNote,'Visible','on');
+        else
+            set(V.tubes,'FaceAlpha',0.95);
+            set(oldCells,'Visible','on');
+            set([F.route.h],'Visible','off');
+            set(flowNote,'Visible','off');
+        end
+    end
+
+    function setDragMode(usePan)
+        % Mouse drag = orbit (or pan after m) through the axes' own interactions.
+        % We avoid rotate3d/pan: those are figure "modes" that take over the
+        % keyboard and send every key press to the Command Window.
+        if usePan
+            ax.Interactions = panInteraction;
+        else
+            ax.Interactions = rotateInteraction;
+        end
+        enableDefaultInteractivity(ax);
+        if ~isempty(ax.Toolbar)
+            ax.Toolbar.Visible = 'off';   % its buttons would switch the modes back on
         end
     end
 
@@ -280,6 +339,87 @@ end
         end
         hLight = camlight(ax,'headlight');
     end
+end
+
+function F = buildBloodFlow(V,H)
+% BUILDBLOODFLOW One marker cloud per vessel, drawn in the heart's frame (H.heart) so it
+% follows the heart transform. Each blood cell keeps a fixed spot across the vessel
+% section and slides along the centreline, so a vessel fills with a moving stream.
+oxyColor = [1.00 0.12 0.10];
+deoxyColor = [0.45 0.06 0.38];
+nRoutes = numel(V.routes);
+lengths = cellfun(@(r) r.Length,V.routes);
+meanRadius = cellfun(@(r) mean(r.R),V.routes);
+spacing = sum(lengths)/1100;            % about 1100 blood cells in the whole body
+F.baseSpeed = lengths(1)/1.4;           % aorta (route 1) is crossed in ~1.4 s at 65 bpm
+F.maxRadius = max(meanRadius);
+route = struct('h',{},'P',{},'u',{},'N1',{},'N2',{},'R',{},'Length',{}, ...
+    'Offsets',{},'A',{},'B',{},'Phase',{},'Pulsatile',{},'SizeFactor',{});
+for k = 1:nRoutes
+    r = V.routes{k};
+    P = r.P;
+    n = size(P,1);
+    T = [P(2,:)-P(1,:); P(3:n,:)-P(1:n-2,:); P(n,:)-P(n-1,:)];
+    T = T./max(vecnorm(T,2,2),eps);
+    ref = repmat([0 0 1],n,1);
+    steep = abs(T(:,3)) > 0.9;
+    ref(steep,:) = repmat([1 0 0],nnz(steep),1);
+    N1 = cross(T,ref,2);
+    N1 = N1./max(vecnorm(N1,2,2),eps);
+    N2 = cross(T,N1,2);
+
+    % Veins lie in front of their arteries in the default view, so their blood is drawn
+    % smaller and a little sparser to leave the arterial stream visible behind it.
+    if r.Pulsatile
+        density = 1;
+        markerScale = 1;
+    else
+        density = 0.65;
+        markerScale = 0.7;
+    end
+    count = max(6,round(density*r.Length/spacing));
+    angle = 2*pi*rand(count,1);
+    spread = 0.6*sqrt(rand(count,1));
+    if r.Oxygenated
+        color = oxyColor;
+    else
+        color = deoxyColor;
+    end
+    sizeFactor = meanRadius(k)/F.maxRadius;
+    h = line('Parent',H.heart,'XData',P(:,1),'YData',P(:,2),'ZData',P(:,3), ...
+        'LineStyle','none','Marker','o','MarkerSize',markerScale*(2.5+5*sqrt(sizeFactor)), ...
+        'MarkerFaceColor',color,'MarkerEdgeColor',0.55*color,'Visible','off', ...
+        'PickableParts','none');
+    route(k) = struct('h',h,'P',P,'u',r.u,'N1',N1,'N2',N2,'R',r.R, ...
+        'Length',r.Length,'Offsets',((0:count-1)'+0.8*rand(count,1))/count, ...
+        'A',spread.*cos(angle),'B',spread.*sin(angle),'Phase',0, ...
+        'Pulsatile',r.Pulsatile,'SizeFactor',sizeFactor);
+end
+F.route = route;
+end
+
+function F = updateBloodFlow(F,dt,bpm,pulse)
+% Arterial blood jumps forward on each ventricular contraction and coasts between
+% beats; venous blood returns at a steady pace. Narrow branches run slower.
+rate = bpm/65;
+for k = 1:numel(F.route)
+    s = F.route(k);
+    if s.Pulsatile
+        surge = 0.40+5.5*pulse;
+    else
+        surge = 0.85;
+    end
+    speed = F.baseSpeed*rate*surge*(0.45+0.55*s.SizeFactor);
+    s.Phase = mod(s.Phase+dt*speed/s.Length,1);
+    u = mod(s.Phase+s.Offsets,1);
+    P = interp1(s.u,s.P,u);
+    N1 = interp1(s.u,s.N1,u);
+    N2 = interp1(s.u,s.N2,u);
+    R = interp1(s.u,s.R,u);
+    pos = P+R.*(s.A.*N1+s.B.*N2);
+    set(s.h,'XData',pos(:,1),'YData',pos(:,2),'ZData',pos(:,3));
+    F.route(k).Phase = s.Phase;
+end
 end
 
 function M = heartAssemblyMatrix(H,center)

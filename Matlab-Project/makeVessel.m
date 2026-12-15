@@ -1,5 +1,5 @@
 function V = makeVessel(H,ax,heartScale,heartCenter,skeletonVertices)
-% MAKEVESSEL Build separate vessel tubes along bbox-derived skeleton landmarks.
+% MAKEVESSEL Build major systemic and pulmonary vessels around the heart and skeleton.
 
 if nargin < 5 || size(skeletonVertices,2) ~= 3 || isempty(skeletonVertices) ...
         || any(~isfinite(skeletonVertices(:)))
@@ -34,6 +34,7 @@ end
 bounds = [min(skeletonVertices,[],1); max(skeletonVertices,[],1)];
 bodyWidth = bounds(2,1)-bounds(1,1);
 bodyHeight = bounds(2,3)-bounds(1,3);
+veinAnterior = 0.025*(bounds(2,2)-bounds(1,2));
 if bodyWidth <= eps || bodyHeight <= eps
     error('makeVessel:InvalidSkeletonExtent','The skeleton must have nonzero width and height.');
 end
@@ -42,42 +43,60 @@ xMid = mean(bounds(:,1));
 
 % Each waypoint is snapped to a nearby actual vertex in a narrow height/side band.
 arch = spinePoint(skeletonVertices,bounds,0.72,-1);
+arch(1) = xMid+0.035*bodyWidth;
 spineThorax = spinePoint(skeletonVertices,bounds,0.66,-1);
 spineThoraxCenter = spinePoint(skeletonVertices,bounds,0.66,0);
+spineThoraxCenter(1) = spineThoraxCenter(1)-0.04*bodyWidth;
 spineMid = spinePoint(skeletonVertices,bounds,0.55,-1);
 spineLow = spinePoint(skeletonVertices,bounds,0.50,-1);
-spineMidVein = spinePoint(skeletonVertices,bounds,0.55,1);
-spineLowVein = spinePoint(skeletonVertices,bounds,0.50,1);
-pelvis = spinePoint(skeletonVertices,bounds,0.30,-1);
-pelvisVein = spinePoint(skeletonVertices,bounds,0.30,1);
-neckUpper = neckPoint(skeletonVertices,bounds,0.84,0,false);
-neckLower = neckPoint(skeletonVertices,bounds,0.81,0,false);
+spineMidVein = spinePoint(skeletonVertices,bounds,0.55,0);
+spineMidVein(1) = spineMidVein(1)-0.04*bodyWidth;
+spineLowVein = spinePoint(skeletonVertices,bounds,0.50,0);
+spineLowVein(1) = spineLowVein(1)-0.04*bodyWidth;
+pelvis = bboxBonePoint(skeletonVertices,bounds,0.44,0,0.012,0.70,0.045);
+pelvisVein = pelvis;
+pelvisVein(1) = pelvisVein(1)-0.04*bodyWidth;
 headCenter = [xMid, bounds(1,2)+0.50*(bounds(2,2)-bounds(1,2)), ...
     zMin+0.93*bodyHeight];
 
-heartTop = heartSurfacePoint(H,heartScale,heartCenter);
-heartCenterScene = heartCenter;
-leftChest = bboxBonePoint(skeletonVertices,bounds,0.63,-1,0.16,0.35,0.06);
-rightChest = bboxBonePoint(skeletonVertices,bounds,0.63,1,0.16,0.35,0.06);
+heartTop = aorticRootPoint(H,heartScale,heartCenter);
+leftChest = bboxBonePoint(skeletonVertices,bounds,0.63,1,0.16,0.35,0.06);
+rightChest = bboxBonePoint(skeletonVertices,bounds,0.63,-1,0.16,0.35,0.06);
 
 heartRadius = 0.5*heartScale*(max(H.mesh.Vertices(:,1))-min(H.mesh.Vertices(:,1)));
 if ~isfinite(heartRadius) || heartRadius <= eps
     error('makeVessel:InvalidHeartWidth','The heart mesh must have nonzero width.');
 end
-rCentral = heartRadius*[0.060 0.055];
-rMajor = heartRadius*[0.030 0.026];
-rDistal = heartRadius*[0.018 0.016];
+rCentral = heartRadius*[0.14 0.12];
+rMajor = heartRadius*[0.07 0.055];
+rDistal = heartRadius*[0.04 0.03];
 V.routes = cell(0,1);
 V.pulse = cell(0,1);
+V.tubes = gobjects(0,1);
 
 % Central vessels are individual objects; the aorta ends at the pelvic bifurcation.
-V = addVessel(V,H,ax,localMap,heartScale,'aorta', ...
-    [heartTop; arch; spineThorax; spineMid; spineLow; pelvis],artery,rCentral,true);
+aortaControl = [heartTop; arch; spineThorax; spineMid; spineLow; pelvis];
+anteriorOffset = 0.045*(bounds(2,2)-bounds(1,2));
+aortaControl(2:end,2) = aortaControl(2:end,2)-anteriorOffset;
+pelvisArtery = aortaControl(end,:);
+V = addVessel(V,H,ax,localMap,heartScale,'aorta',aortaControl,artery,rCentral,true);
+rightArch = arch;
+rightArch(1) = xMid-0.035*bodyWidth;
+rightBifurcation = [xMid-0.065*bodyWidth, ...
+    bounds(1,2)+0.58*(bounds(2,2)-bounds(1,2)), zMin+0.78*bodyHeight];
+V = addVessel(V,H,ax,localMap,heartScale,'brachiocephalic trunk', ...
+    [rightArch; rightBifurcation],artery,rMajor,true);
+svcAnchor = heartAnchor(H,'svc',heartScale,heartCenter);
+ivcAnchor = heartAnchor(H,'ivc',heartScale,heartCenter);
+svcControl = anteriorPath([spineThoraxCenter; svcAnchor],veinAnterior);
+svcControl(end,:) = svcAnchor;
 V = addVessel(V,H,ax,localMap,heartScale,'superior vena cava', ...
-    [neckUpper; neckLower; spineThoraxCenter; heartCenterScene],vein,rCentral,false);
+    svcControl,vein,rCentral,false);
+ivcControl = anteriorPath( ...
+    [pelvisVein; spineLowVein; spineMidVein; spineThoraxCenter; ivcAnchor],veinAnterior);
+ivcControl(end,:) = ivcAnchor;
 V = addVessel(V,H,ax,localMap,heartScale,'inferior vena cava', ...
-    [pelvisVein; spineLowVein; spineMidVein; spineThoraxCenter; heartCenterScene], ...
-    vein,rCentral,false);
+    ivcControl,vein,rCentral,false);
 trunkAnchor = heartAnchor(H,'trunk',heartScale,heartCenter);
 leftPulmonaryAnchor = heartAnchor(H,'lpa',heartScale,heartCenter);
 rightPulmonaryAnchor = heartAnchor(H,'rpa',heartScale,heartCenter);
@@ -86,18 +105,51 @@ V = addVessel(V,H,ax,localMap,heartScale,'left pulmonary artery', ...
 V = addVessel(V,H,ax,localMap,heartScale,'right pulmonary artery', ...
     [trunkAnchor; rightPulmonaryAnchor; rightChest],vein,rMajor,false);
 
+% Four pulmonary veins return oxygenated blood from both lung hila to the heart.
+lungRightUpper = rightChest+[0 0 0.035*bodyHeight];
+lungRightLower = rightChest-[0 0 0.035*bodyHeight];
+lungLeftUpper = leftChest+[0 0 0.035*bodyHeight];
+lungLeftLower = leftChest-[0 0 0.035*bodyHeight];
+V = addVessel(V,H,ax,localMap,heartScale,'left upper pulmonary artery', ...
+    [leftChest; lungLeftUpper],vein,rDistal,false);
+V = addVessel(V,H,ax,localMap,heartScale,'left lower pulmonary artery', ...
+    [leftChest; lungLeftLower],vein,rDistal,false);
+V = addVessel(V,H,ax,localMap,heartScale,'right upper pulmonary artery', ...
+    [rightChest; lungRightUpper],vein,rDistal,false);
+V = addVessel(V,H,ax,localMap,heartScale,'right lower pulmonary artery', ...
+    [rightChest; lungRightLower],vein,rDistal,false);
+pulmonaryVeins = { ...
+    'pulmonary vein pv1','pv1',lungLeftUpper; ...
+    'pulmonary vein pv2','pv2',lungLeftLower; ...
+    'pulmonary vein pv3','pv3',lungRightUpper; ...
+    'pulmonary vein pv4','pv4',lungRightLower};
+for k = 1:size(pulmonaryVeins,1)
+    anchor = heartAnchor(H,pulmonaryVeins{k,2},heartScale,heartCenter);
+    V = addVessel(V,H,ax,localMap,heartScale,pulmonaryVeins{k,1}, ...
+        [pulmonaryVeins{k,3}; anchor],artery,rMajor,false);
+end
+
 % Neck vessels run beside the cervical spine and terminate inside the skull.
 for side = [-1 1]
-    archSide = spinePoint(skeletonVertices,bounds,0.72,side);
-    spineThoraxSide = spinePoint(skeletonVertices,bounds,0.66,side);
+    archSide = arch;
+    archSide(1) = xMid+side*0.035*bodyWidth;
+    spineThoraxSide = spinePoint(skeletonVertices,bounds,0.66,0);
+    spineThoraxSide(1) = xMid+side*0.055*bodyWidth;
     neckArteryLow = neckPoint(skeletonVertices,bounds,0.81,side,true);
     neckArteryHigh = neckPoint(skeletonVertices,bounds,0.84,side,true);
     neckVeinLow = neckPoint(skeletonVertices,bounds,0.81,side,false);
     neckVeinHigh = neckPoint(skeletonVertices,bounds,0.84,side,false);
+    headSide = headCenter;
+    headSide(1) = xMid+side*0.065*bodyWidth;
+    arterialOrigin = archSide;
+    if side < 0
+        arterialOrigin = rightBifurcation;
+    end
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('common carotid %d',side), ...
-        [archSide; neckArteryLow; neckArteryHigh; headCenter],artery,rMajor,true);
+        [arterialOrigin; neckArteryLow; neckArteryHigh; headSide],artery,rMajor,true);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('jugular vein %d',side), ...
-        [headCenter; neckVeinHigh; neckVeinLow; spineThoraxSide],vein,rMajor,false);
+        anteriorPath([headSide; neckVeinHigh; neckVeinLow; spineThoraxSide],veinAnterior), ...
+        vein,rMajor,false);
 end
 
 % Arm arteries and veins are split at the shoulder and elbow junctions.
@@ -112,7 +164,7 @@ for side = [-1 1]
     radialWrist = bboxBonePoint(skeletonVertices,bounds,0.52,side,0.35,0.68,0.07);
     ulnarWrist = bboxBonePoint(skeletonVertices,bounds,0.52,side,0.39,0.78,0.07);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('subclavian artery %d',side), ...
-        [archSide; clavicle; shoulder],artery,rMajor,true);
+        [arterialOrigin; clavicle; shoulder],artery,rMajor,true);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('axillary artery %d',side), ...
         [shoulder; upperArm],artery,rMajor,true);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('brachial artery %d',side), ...
@@ -123,17 +175,18 @@ for side = [-1 1]
         [elbow; ulnarForearm; ulnarWrist],artery,rDistal,true);
 
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('radial vein %d',side), ...
-        [radialWrist; radialForearm; elbow],vein,rDistal,false);
+        anteriorPath([radialWrist; radialForearm; elbow],veinAnterior),vein,rDistal,false);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('ulnar vein %d',side), ...
-        [ulnarWrist; ulnarForearm; elbow],vein,rDistal,false);
+        anteriorPath([ulnarWrist; ulnarForearm; elbow],veinAnterior),vein,rDistal,false);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('brachial vein %d',side), ...
-        [elbow; upperArm],vein,rMajor,false);
+        anteriorPath([elbow; upperArm],veinAnterior),vein,rMajor,false);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('axillary vein %d',side), ...
-        [upperArm; shoulder],vein,rMajor,false);
+        anteriorPath([upperArm; shoulder],veinAnterior),vein,rMajor,false);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('subclavian vein %d',side), ...
-        [shoulder; clavicle],vein,rMajor,false);
+        anteriorPath([shoulder; clavicle],veinAnterior),vein,rMajor,false);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('brachiocephalic vein %d',side), ...
-        [clavicle; clavicleRoot; spineThoraxSide],vein,rMajor,false);
+        anteriorPath([clavicle; clavicleRoot; spineThoraxSide; spineThoraxCenter],veinAnterior), ...
+        vein,rMajor,false);
 end
 
 % Lower-limb paths are separate at the hip, knee and calf bifurcations.
@@ -146,7 +199,7 @@ for side = [-1 1]
     ankleMedial = bboxBonePoint(skeletonVertices,bounds,0.045,side,0.09,0.64,0.07);
     ankleLateral = bboxBonePoint(skeletonVertices,bounds,0.045,side,0.13,0.74,0.07);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('iliac artery %d',side), ...
-        [pelvis; hip],artery,rMajor,true);
+        [pelvisArtery; hip],artery,rMajor,true);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('femoral artery %d',side), ...
         [hip; thigh; knee],artery,rMajor,true);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('popliteal artery %d',side), ...
@@ -157,24 +210,27 @@ for side = [-1 1]
         [calfMedial; calfLateral; ankleLateral],artery,rDistal,true);
 
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('tibial vein %d',side), ...
-        [ankleMedial; calfMedial],vein,rDistal,false);
+        anteriorPath([ankleMedial; calfMedial],veinAnterior),vein,rDistal,false);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('fibular vein %d',side), ...
-        [ankleLateral; calfLateral],vein,rDistal,false);
+        anteriorPath([ankleLateral; calfLateral],veinAnterior),vein,rDistal,false);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('popliteal vein %d',side), ...
-        [calfMedial; knee],vein,rDistal,false);
+        anteriorPath([calfMedial; knee],veinAnterior),vein,rDistal,false);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('femoral vein %d',side), ...
-        [knee; thigh; hip],vein,rMajor,false);
+        anteriorPath([knee; thigh; hip],veinAnterior),vein,rMajor,false);
     V = addVessel(V,H,ax,localMap,heartScale,sprintf('iliac vein %d',side), ...
-        [hip; pelvisVein],vein,rMajor,false);
+        anteriorPath([hip; pelvisVein],veinAnterior),vein,rMajor,false);
 end
 end
 
-function point = heartSurfacePoint(H,heartScale,heartCenter)
-vertices = H.mesh.Vertices;
-zTop = max(vertices(:,3));
-selected = vertices(:,3) >= zTop-0.04*(zTop-min(vertices(:,3)));
-local = mean(vertices(selected,:),1);
-point = heartCenter+heartScale*(local-H.centroid);
+function points = anteriorPath(points,offset)
+% ANTERIORPATH Shift vein waypoints anteriorly (-Y, as for the aorta) so veins
+% run in front of their paired arteries instead of overlapping them.
+points = double(points);
+points(:,2) = points(:,2)-offset;
+end
+
+function point = aorticRootPoint(H,heartScale,heartCenter)
+point = heartCenter+heartScale*(H.valveTop-H.centroid);
 end
 
 function point = heartAnchor(H,name,heartScale,heartCenter)
@@ -189,11 +245,11 @@ point = bboxBonePoint(vertices,bounds,fraction,side,0.012,0.70,0.045);
 end
 
 function point = neckPoint(vertices,bounds,fraction,side,front)
-yFraction = 0.78;
+yFraction = 0.60;
 if front
-    yFraction = 0.68;
+    yFraction = 0.67;
 end
-point = bboxBonePoint(vertices,bounds,fraction,side,0.025,yFraction,0.035);
+point = bboxBonePoint(vertices,bounds,fraction,side,0.06,yFraction,0.035);
 end
 
 function point = bboxBonePoint(vertices,bounds,zFraction,side,xFraction,yFraction,xTolerance)
@@ -263,8 +319,15 @@ h = surf(gx,gy,gz,'Parent',H.heart,'FaceColor',color,'FaceAlpha',0.95, ...
 
 seg = sqrt(sum(diff(path,1,1).^2,2));
 cum = [0; cumsum(seg)];
-route = struct('Name',name,'P',path,'u',cum/cum(end),'Color',color,'Count',1);
+% Route points run in the direction blood flows (control points are listed that way).
+% Arteries and the pulmonary arteries are pumped straight from a ventricle, so their
+% flow surges with each beat; veins return to the heart at a steady pace.
+oxygenated = color(1) > color(3);
+pulsatile = isArtery || contains(name,'pulmonary artery');
+route = struct('Name',name,'P',path,'u',cum/cum(end),'Color',color,'Count',1, ...
+    'R',localRadius,'Length',cum(end),'Oxygenated',oxygenated,'Pulsatile',pulsatile);
 V.routes{end+1,1} = route;
+V.tubes(end+1,1) = h;
 if isArtery
     Cx = repmat(path(:,1),1,size(gx,2));
     Cy = repmat(path(:,2),1,size(gy,2));
