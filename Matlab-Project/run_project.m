@@ -1,0 +1,325 @@
+function run_project()
+% RUN_PROJECT  Beating heart and circulation inside a standing skeleton.
+%
+% Model: Male Human Skeleton - ZBrush - Anatomy Study by Ruslan Gadzhiev (CC Attribution)
+% Controls: 1-4 heart-rate presets, z zoom, b skeleton display, e/s beat timing,
+%           p projection, c camera, and the BPM slider.
+
+close all;
+earlyFlag = false;
+skipFlag = false;
+persp = true;
+camIdx = 1;
+hLight = [];
+skeletonMode = 1;
+panMode = false;
+zoomTarget = 0;
+zoomAmount = 0;
+bpmPresets = [65 75 125 165];
+bg = [0.16 0.17 0.19];
+heartCenter = [0.05 -0.035 0.76];
+
+fig = figure('Name','Beating Heart and Circulation','NumberTitle','off', ...
+    'Color',bg,'Position',[80 50 1100 700],'WindowKeyPressFcn',@onKey, ...
+    'WindowScrollWheelFcn',@onScroll);
+ax = axes('Parent',fig,'Position',[0.02 0.12 0.64 0.84],'Color',bg);
+hold(ax,'on');
+axis(ax,[-1.3 1.3 -1.35 1.35 -2.35 2.35]);
+daspect(ax,[1 1 1]);
+axis(ax,'vis3d');
+axis(ax,'off');
+
+S = loadSkeleton(ax);
+H = build_heart(ax);
+H.heartScale = 0.075*S.Height/2.2;
+V = makeVessel(H,ax,H.heartScale,heartCenter,S.Vertices);
+H.systemicPulse = V.pulse;
+heartMatrix = heartAssemblyMatrix(H,heartCenter);
+heart_update(H,0,0,false,heartMatrix);
+
+% Blood cells use the same parent transform as the heart and vessel tree.
+[cellX,cellY,cellZ] = sphere(4);
+cellX = 0.018*cellX;
+cellY = 0.018*cellY;
+cellZ = 0.018*cellZ;
+hBlood = cell(numel(V.routes),1);
+flowPhase = zeros(numel(V.routes),1);
+for routeIdx = 1:numel(V.routes)
+    route = V.routes{routeIdx};
+    handles = gobjects(route.Count,1);
+    for cellIdx = 1:route.Count
+        u = (cellIdx-1)/route.Count;
+        pos = interp1(route.u,route.P,u);
+        M = heartMatrix*mat_translate(pos(1),pos(2),pos(3));
+        [X,Y,Z] = applyMatrix(M,cellX,cellY,cellZ);
+        handles(cellIdx) = surf(ax,X,Y,Z,'FaceColor',route.Color, ...
+            'EdgeColor','none','FaceLighting','gouraud','SpecularStrength',0.45);
+    end
+    hBlood{routeIdx} = handles;
+end
+
+camTarget = [0 0 0];
+cams(1).pos = [0.8 -8.2 0.65]; cams(1).tgt = camTarget; cams(1).va = 31;
+cams(2).pos = [-1.6 -8.0 0.75]; cams(2).tgt = camTarget; cams(2).va = 33;
+camproj(ax,'perspective');
+applyCam(1);
+light('Parent',ax,'Position',[0 -2 6],'Style','infinite','Color',[1.0 0.94 0.82]);
+light('Parent',ax,'Position',[-4 -1 1],'Style','infinite','Color',[0.72 0.80 0.92]);
+light('Parent',ax,'Position',[2 4 3],'Style','infinite','Color',[0.84 0.90 1.0]);
+lighting(ax,'gouraud');
+rotate3d(fig,'on');
+pan(fig,'off');
+
+N = 300;
+ecgBuf = zeros(1,N);
+ax2 = axes('Parent',fig,'Position',[0.69 0.55 0.29 0.35], ...
+    'Color',[0.025 0.035 0.04],'XColor',[0.45 0.55 0.55], ...
+    'YColor',[0.45 0.55 0.55],'XTick',1:50:N, ...
+    'YTick',[-0.5 0 0.5 1.0],'Box','on');
+hold(ax2,'on');
+hECG = plot(ax2,1:N,ecgBuf,'Color',[0.10 1.00 0.36],'LineWidth',2);
+ylim(ax2,[-0.6 1.3]);
+xlim(ax2,[1 N]);
+grid(ax2,'on');
+set(ax2,'GridColor',[0.12 0.20 0.17],'GridAlpha',0.75);
+title(ax2,'ECG','Color',[0.92 0.94 0.96],'FontWeight','bold');
+
+hemoPanel = uipanel(fig,'Title','HEMODYNAMICS','FontSize',9,'FontWeight','bold', ...
+    'Units','normalized','Position',[0.69 0.39 0.29 0.13], ...
+    'BackgroundColor',[0.10 0.12 0.15],'ForegroundColor',[0.70 0.88 0.82]);
+hemoText = uicontrol(hemoPanel,'Style','text','Units','normalized', ...
+    'Position',[0.05 0.04 0.90 0.79],'BackgroundColor',[0.10 0.12 0.15], ...
+    'ForegroundColor',[0.88 0.91 0.92],'HorizontalAlignment','left', ...
+    'FontSize',9,'String','Phase: Diastole\nStroke Volume: 70 mL\nCardiac Output: 4.6 L/min');
+strokeVolume = 70;
+
+sld = uicontrol(fig,'Style','slider','Min',40,'Max',180,'Value',65, ...
+    'Units','normalized','Position',[0.08 0.055 0.52 0.04]);
+lbl = uicontrol(fig,'Style','text','Units','normalized','Position',[0.08 0.10 0.52 0.04], ...
+    'BackgroundColor',bg,'ForegroundColor',[0.92 0.94 0.96],'FontSize',12, ...
+    'String','Heart rate: 65 bpm');
+keyPanel = uipanel(fig,'Title','CONTROLS','FontSize',10,'FontWeight','bold', ...
+    'Units','normalized','Position',[0.69 0.06 0.29 0.30], ...
+    'BackgroundColor',[0.10 0.12 0.15],'ForegroundColor',[0.70 0.88 0.82]);
+uicontrol(keyPanel,'Style','text','Units','normalized','Position',[0.06 0.04 0.90 0.88], ...
+    'BackgroundColor',[0.10 0.12 0.15],'ForegroundColor',[0.82 0.86 0.87], ...
+    'HorizontalAlignment','left','FontSize',9, ...
+    'String',sprintf(['1   Resting (65 BPM)\n2   Normal (75 BPM)\n' ...
+    '3   Brisk / Exercise (125 BPM)\n4   Peak / Sprint (165 BPM)\n' ...
+    'z   Full skeleton / heart close-up\nb   Bone alpha: 0.45 / 0.15 / 0.95 / 0\n' ...
+    'e / s   Early / skip beat\np / c   Projection / camera\n' ...
+    'Slider   Heart rate\nDrag   Orbit; wheel   Zoom\nm   Toggle pan drag']));
+
+tSince = 0;
+due = 1;
+clk = tic;
+while ishghandle(fig)
+    dt = min(toc(clk),0.1);
+    clk = tic;
+    bpm = get(sld,'Value');
+    previousZoom = zoomAmount;
+    zoomAmount = zoomAmount+(zoomTarget-zoomAmount)*(1-exp(-dt/0.4));
+    if abs(zoomTarget-zoomAmount) < 1e-3
+        zoomAmount = zoomTarget;
+    end
+    if abs(zoomAmount-previousZoom) > 1e-8
+        closePos = heartCenter+[0.35 -1.35 0.12];
+        camPos = (1-zoomAmount)*cams(camIdx).pos+zoomAmount*closePos;
+        camTgt = (1-zoomAmount)*cams(camIdx).tgt+zoomAmount*heartCenter;
+        camAngle = (1-zoomAmount)*cams(camIdx).va+zoomAmount*18;
+        campos(ax,camPos);
+        camtarget(ax,camTgt);
+        camva(ax,camAngle);
+    end
+
+    interval = 60/bpm;
+    tSince = tSince+dt;
+    if earlyFlag
+        tSince = 0;
+        due = 1;
+        earlyFlag = false;
+    elseif tSince >= due*interval
+        if skipFlag
+            skipFlag = false;
+            due = due+1;
+        else
+            tSince = 0;
+            due = 1;
+        end
+    end
+
+    beatScale = max(1,bpm/90);
+    beatTime = tSince*beatScale;
+    pulse = exp(-((beatTime-0.19)/0.05)^2);
+    atrialPulse = exp(-((beatTime-0.05)/0.04)^2);
+    heartMatrix = heartAssemblyMatrix(H,heartCenter);
+    heart_update(H,pulse,atrialPulse,false,heartMatrix);
+
+    for routeIdx = 1:numel(V.routes)
+        route = V.routes{routeIdx};
+        flowPhase(routeIdx) = mod(flowPhase(routeIdx)+dt*(bpm/60)*0.18*(0.6+pulse),1);
+        offsets = (0:route.Count-1)'/route.Count;
+        positions = interp1(route.u,route.P,mod(flowPhase(routeIdx)+offsets,1));
+        handles = hBlood{routeIdx};
+        for cellIdx = 1:route.Count
+            M = heartMatrix*mat_translate(positions(cellIdx,1), ...
+                positions(cellIdx,2),positions(cellIdx,3));
+            [X,Y,Z] = applyMatrix(M,cellX,cellY,cellZ);
+            set(handles(cellIdx),'XData',X,'YData',Y,'ZData',Z);
+        end
+    end
+
+    nsub = 3;
+    samples = max(0,beatTime-beatScale*dt*(nsub-1:-1:0)/nsub);
+    ecgBuf = [ecgBuf(nsub+1:end),ecgWave(samples)];
+    set(hECG,'YData',ecgBuf);
+    if atrialPulse >= 0.25
+        phase = 'Atrial Systole';
+    elseif pulse >= 0.25
+        phase = 'Ventricular Systole';
+    else
+        phase = 'Diastole';
+    end
+    set(hemoText,'String',sprintf('Phase: %s\nStroke Volume: %d mL\nCardiac Output: %.1f L/min', ...
+        phase,strokeVolume,bpm*strokeVolume/1000));
+    set(lbl,'String',sprintf('Heart rate: %d bpm',round(bpm)));
+    drawnow limitrate;
+end
+
+    function onKey(~,evt)
+        switch evt.Key
+            case '1'
+                set(sld,'Value',bpmPresets(1));
+            case '2'
+                set(sld,'Value',bpmPresets(2));
+            case '3'
+                set(sld,'Value',bpmPresets(3));
+            case '4'
+                set(sld,'Value',bpmPresets(4));
+            case 'z'
+                zoomTarget = 1-zoomTarget;
+            case 'b'
+                skeletonMode = mod(skeletonMode,4)+1;
+                if skeletonMode == 1
+                    set(S.Patch,'Visible','on','FaceAlpha',0.45);
+                elseif skeletonMode == 2
+                    set(S.Patch,'Visible','on','FaceAlpha',0.15);
+                elseif skeletonMode == 3
+                    set(S.Patch,'Visible','on','FaceAlpha',0.95);
+                else
+                    set(S.Patch,'FaceAlpha',0);
+                    set(S.Patch,'Visible','off');
+                end
+            case 'e'
+                earlyFlag = true;
+            case 's'
+                skipFlag = true;
+            case 'p'
+                persp = ~persp;
+                if persp
+                    camproj(ax,'perspective');
+                else
+                    camproj(ax,'orthographic');
+                end
+            case 'c'
+                camIdx = 3-camIdx;
+                zoomTarget = 0;
+                zoomAmount = 0;
+                applyCam(camIdx);
+            case 'm'
+                panMode = ~panMode;
+                if panMode
+                    rotate3d(fig,'off');
+                    pan(fig,'on');
+                else
+                    pan(fig,'off');
+                    rotate3d(fig,'on');
+                end
+        end
+    end
+
+    function onScroll(~,evt)
+        factor = 1.12^evt.VerticalScrollCount;
+        if persp
+            camva(ax,min(max(camva(ax)*factor,4),55));
+        else
+            target = camtarget(ax);
+            position = campos(ax);
+            campos(ax,target+(position-target)*factor);
+        end
+    end
+
+    function applyCam(idx)
+        campos(ax,cams(idx).pos);
+        camtarget(ax,cams(idx).tgt);
+        camva(ax,cams(idx).va);
+        if ~isempty(hLight) && isvalid(hLight)
+            delete(hLight);
+        end
+        hLight = camlight(ax,'headlight');
+    end
+end
+
+function M = heartAssemblyMatrix(H,center)
+M = mat_translate(center(1),center(2),center(3))*mat_scale(H.heartScale) ...
+    *mat_translate(-H.centroid(1),-H.centroid(2),-H.centroid(3));
+end
+
+function S = loadSkeleton(ax)
+meshPath = fullfile(fileparts(mfilename('fullpath')),'skeleton.stl');
+if ~exist(meshPath,'file')
+    error('run_project:MissingSkeleton','Could not find skeleton.stl at %s.',meshPath);
+end
+mesh = stlread(meshPath);
+if isa(mesh,'triangulation')
+    faces = mesh.ConnectivityList;
+    vertices = mesh.Points;
+elseif isstruct(mesh) && isfield(mesh,'ConnectivityList') && isfield(mesh,'Points')
+    faces = mesh.ConnectivityList;
+    vertices = mesh.Points;
+elseif isstruct(mesh) && isfield(mesh,'faces') && isfield(mesh,'vertices')
+    faces = mesh.faces;
+    vertices = mesh.vertices;
+else
+    error('run_project:UnsupportedSkeleton','stlread returned an unsupported skeleton mesh.');
+end
+faces = double(faces);
+vertices = double(vertices);
+if size(faces,2) ~= 3 || size(vertices,2) ~= 3 || isempty(faces) || isempty(vertices) ...
+        || any(~isfinite(faces(:))) || any(~isfinite(vertices(:))) ...
+        || any(faces(:) < 1) || any(faces(:) ~= fix(faces(:))) ...
+        || max(faces(:)) > size(vertices,1)
+    error('run_project:InvalidSkeleton','skeleton.stl must contain nonempty triangular geometry.');
+end
+if size(faces,1) > 30000
+    [faces,vertices] = reducepatch(faces,vertices,30000/size(faces,1));
+end
+lo = min(vertices,[],1);
+hi = max(vertices,[],1);
+span = hi-lo;
+if span(3) >= max(span(1:2))
+    orient = mat_rotx(0)*mat_roty(0)*mat_rotz(0);
+elseif span(2) >= span(1)
+    orient = mat_rotx(pi/2)*mat_roty(0)*mat_rotz(0);
+else
+    orient = mat_rotx(0)*mat_roty(-pi/2)*mat_rotz(0);
+end
+[x,y,z] = applyMatrix(orient,vertices(:,1),vertices(:,2),vertices(:,3));
+vertices = [x(:),y(:),z(:)];
+lo = min(vertices,[],1);
+hi = max(vertices,[],1);
+center = (lo+hi)/2;
+height = hi(3)-lo(3);
+if ~isfinite(height) || height <= eps
+    error('run_project:InvalidSkeletonHeight','skeleton.stl has no usable vertical extent.');
+end
+S.Height = 4.2;
+normalization = mat_scale(S.Height/height)*mat_translate(-center(1),-center(2),-center(3));
+[x,y,z] = applyMatrix(normalization,vertices(:,1),vertices(:,2),vertices(:,3));
+vertices = [x(:),y(:),z(:)];
+S.Vertices = vertices;
+S.Patch = patch('Parent',ax,'Faces',faces,'Vertices',vertices, ...
+    'FaceColor',[0.95 0.93 0.88],'FaceAlpha',0.45,'EdgeColor','none', ...
+    'FaceLighting','gouraud','AmbientStrength',0.45,'DiffuseStrength',0.75, ...
+    'SpecularStrength',0.25,'BackFaceLighting','unlit');
+end
