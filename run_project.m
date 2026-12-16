@@ -25,7 +25,10 @@ breathPhase = 0;
 panMode = false;
 zoomedIn = false;
 autoOrbit = false;
-orbitSpeed = 12;          % degrees per second for the o turntable
+orbitSpeed = 30;          % degrees per second for the o turntable
+orbitVel = 0;             % current spin speed; eases toward orbitSpeed or 0
+orbitEase = 3;            % higher = reaches full speed sooner
+orbitDt = 1/20;
 camMoveTime = 0.8;        % seconds for a smooth move between views
 camBlend = 1;             % 0..1 progress of the current move (1 = still)
 camFrom = [];
@@ -160,8 +163,12 @@ while ishghandle(fig)
     if camBlend < 1
         camBlend = min(1,camBlend+dt/camMoveTime);
         blendCam(camFrom,camGoal,camBlend);
-    elseif autoOrbit
-        camorbit(ax,orbitSpeed*dt,0,'data',[0 0 1]);   % turntable around the vertical axis
+    else
+        target = orbitSpeed*autoOrbit;                    % 0 when the orbit is off
+        orbitVel = orbitVel + (target-orbitVel)*min(1,orbitEase*dt);
+        if abs(orbitVel) > 0.01
+            camorbit(ax,orbitVel*dt,0,'data',[0 0 1]);   % turntable around the vertical axis
+        end
     end
     if ~isempty(hLight) && isvalid(hLight)
         camlight(hLight,'headlight');   % the headlight stays on the camera as it moves
